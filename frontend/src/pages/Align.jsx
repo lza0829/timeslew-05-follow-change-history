@@ -7,6 +7,10 @@ function stateBadge(state) {
   return "badge";
 }
 
+function intOrNull(v) {
+  return v === null || v === undefined || v === "" ? null : Number(v);
+}
+
 export default function Align() {
   const [data, setData] = useState(null);
   const [err, setErr] = useState("");
@@ -43,6 +47,8 @@ export default function Align() {
   const tickets = data.校时单 || [];
   const stamps = data.写戳 || [];
   const drifts = data.漂移 || [];
+  const rules = data.钟规 || {};
+  const inconsistent = data.不自洽 || [];
 
   return (
     <div>
@@ -52,7 +58,12 @@ export default function Align() {
         <button className="primary" onClick={load}>
           刷新投影
         </button>
+        <span className="badge">钟规 写戳跟随 {rules.stamp_follow || "-"}</span>
+        <span className="badge">历史口径 {rules.stamp_history || "-"}</span>
       </div>
+      {inconsistent.length > 0 && (
+        <div className="err">读侧不自洽：{inconsistent.join("；")}</div>
+      )}
 
       <div className="stat-row">
         <div className="card">
@@ -182,16 +193,21 @@ export default function Align() {
                   <tr>
                     <th>写戳</th>
                     <th>跟随</th>
+                    <th>回刷</th>
                     <th>时间</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {stamps.slice(0, 5).map((s) => (
+                  {stamps.slice(0, 8).map((s) => (
                     <tr key={`s-${s.id}`}>
                       <td className="mono">
                         设备{s.device_id} · {s.stamp_ms}
+                        {intOrNull(s.original_stamp_ms) !== null && s.original_stamp_ms !== s.stamp_ms && (
+                          <span className="muted" style={{ fontSize: "0.75rem" }}>（原 {s.original_stamp_ms}）</span>
+                        )}
                       </td>
                       <td>{s.follow}</td>
+                      <td>{s.rewrite_count ? `×${s.rewrite_count}` : "-"}</td>
                       <td className="mono">{s.at}</td>
                     </tr>
                   ))}

@@ -2,7 +2,8 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from app.db import db
-from app.services.common import now_iso, row_to_dict
+from app.services.common import row_to_dict, stamp_value
+from app.services.stamps import FollowChangeError, attach_ticket_stamp, reconcile_projection
 
 router = APIRouter(tags=["在途写戳"])
 
@@ -18,29 +19,21 @@ def list_stamps():
         return [row_to_dict(r) for r in conn.execute("SELECT * FROM write_stamps ORDER BY id DESC").fetchall()]
 
 
+@router.get("/写戳/复核")
+def review_stamps():
+    """读侧复核：逐笔给出旧/新钟快照、是否被回刷、以及落库值是否与口径自洽。"""
+    with db() as conn:
+        rows = [row_to_dict(r) for r in conn.execute("SELECT * FROM write_stamps ORDER BY id").fetchall()]
+        for r in rows:
+            r["按口径应得"] = stamp_value(r["follow"], r["old_clock_ms"], r["new_clock_ms"])
+            r["历史已变"] = int(r["stamp_ms"]) != int(r["original_stamp_ms"])
+        return {"戳": rows, "不自洽": reconcile_projection(conn)}
+
+
 @router.post("/写戳")
 def write_stamp(body: StampWrite):
     with db() as conn:
-        d = conn.execute("SELECT * FROM devices WHERE id=?", (body.device_id,)).fetchone()
-        if not d:
-            raise HTTPException(404, "设备不存在")
-        rules = conn.execute("SELECT * FROM clock_rules WHERE id=1").fetchone()
-        ticket = conn.execute(
-            "SELECT * FROM sync_tickets WHERE device_id=? AND status='在途' ORDER BY id DESC LIMIT 1",
-            (body.device_id,),
-        ).fetchone()
-        follow = rules["stamp_follow"]
-        if ticket and follow == "跟新钟":
-            stamp_ms = ticket["target_ms"]
-            tid = ticket["id"]
-        elif ticket and follow == "跟旧钟":
-            stamp_ms = d["local_ms"]
-            tid = ticket["id"]
-        else:
-            stamp_ms = d["local_ms"]
-            tid = None
-        cur = conn.execute(
-            "INSERT INTO write_stamps(device_id, ticket_id, stamp_ms, follow, at, payload) VALUES (?,?,?,?,?,?)",
-            (body.device_id, tid, stamp_ms, follow, now_iso(), body.payload),
-        )
-        return row_to_dict(conn.execute("SELECT * FROM write_stamps WHERE id=?", (cur.lastrowid,)).fetchone())
+        try:
+            return attach_ticket_stamp(conn, body.device_id, body.payload)
+        except FollowChangeError as e:
+            raise HTTPException(e.status, e.message)

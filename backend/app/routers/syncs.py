@@ -19,6 +19,27 @@ def list_tickets():
         return [row_to_dict(r) for r in conn.execute("SELECT * FROM sync_tickets ORDER BY id DESC").fetchall()]
 
 
+@router.get("/校时单/{ticket_id}")
+def get_ticket(ticket_id: int):
+    with db() as conn:
+        t = conn.execute("SELECT * FROM sync_tickets WHERE id=?", (ticket_id,)).fetchone()
+        if not t:
+            raise HTTPException(404, "校时单不存在")
+        rules = conn.execute("SELECT stamp_follow, stamp_history FROM clock_rules WHERE id=1").fetchone()
+        device = conn.execute("SELECT * FROM devices WHERE id=?", (t["device_id"],)).fetchone()
+        stamps = conn.execute(
+            "SELECT * FROM write_stamps WHERE ticket_id=? ORDER BY id", (ticket_id,)
+        ).fetchall()
+        return {
+            **row_to_dict(t),
+            "跟随": rules["stamp_follow"],
+            "历史口径": rules["stamp_history"],
+            "设备local_ms": device["local_ms"] if device else None,
+            "戳数": len(stamps),
+            "戳": [row_to_dict(s) for s in stamps],
+        }
+
+
 @router.post("/校时单")
 def open_ticket(body: OpenSync):
     if body.mode not in ("步进", "缓变"):
